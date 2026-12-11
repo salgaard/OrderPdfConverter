@@ -53,7 +53,7 @@ public sealed class PdfLayoutDiagnosticService
                     .Where(row => row.Baseline <= page.Height * 0.15)
                     .Select(row => new BottomRowSnapshot(
                         page.Number,
-                        RowSignature(row),
+                        RowSignature(row, page.Width, Profile.FooterTopBoundary(page.Height)),
                         GetTableRowBounds(row, 0, page.Width) ?? Hull(row.Words.Select(word => word.Bounds).ToArray()))));
             }
             var headerRows = rotation == 0 ? FindHeaderRows(rows) : [];
@@ -74,8 +74,9 @@ public sealed class PdfLayoutDiagnosticService
             var activeTemplate = currentTemplate ?? inheritedTemplate;
 
             var detectedFinancialHeaders = rotation == 0 ? FindFinancialHeaderBounds(rows) : [];
-            var financialHeaders = geometryMatchesProfile
-                ? detectedFinancialHeaders.Where(header => IsFinancialHeaderAtVerifiedPosition(rows, header)).ToArray()
+            var financialHeaders = geometryMatchesProfile && activeTemplate is not null
+                ? detectedFinancialHeaders.Where(header =>
+                    Math.Abs(header.HeaderLabelBounds.CenterY - activeTemplate.HeaderBaseline) <= 2.5).ToArray()
                 : [];
             var financialHeaderPositionMismatch = detectedFinancialHeaders.Count > financialHeaders.Length;
             FinancialColumnReference? financialColumnReference = null;
@@ -97,9 +98,10 @@ public sealed class PdfLayoutDiagnosticService
                     IsInherited: true);
             }
 
+            IReadOnlyList<DiagnosticBounds> ambiguousAnchorRows = [];
             var lineCandidates = activeTemplate is null || rotation != 0 || !geometryMatchesProfile
                 ? []
-                : FindLineCandidates(rows, activeTemplate, currentTemplate is not null);
+                : FindLineCandidates(rows, activeTemplate, currentTemplate is not null, out ambiguousAnchorRows);
             var leadingRows = activeTemplate is null || lineCandidates.Count == 0 || rotation != 0
                 ? []
                 : FindLeadingTableRows(rows, activeTemplate, lineCandidates[0].AnchorRowBounds.Top,
@@ -110,6 +112,10 @@ public sealed class PdfLayoutDiagnosticService
                 : [];
 
             var warnings = new List<string>();
+            if (ambiguousAnchorRows.Count > 0)
+            {
+                warnings.Add("One or more possible order-line rows have conflicting anchor cells.");
+            }
             if (!hasSelectableText)
             {
                 warnings.Add("No selectable text was found. OCR is not used.");
@@ -179,6 +185,13 @@ public sealed class PdfLayoutDiagnosticService
                 warnings)
             {
                 LeadingTableRowsBeforeFirstLine = leadingRows,
+                StructuralRows = rows.Select(row => CreateStructuralRow(row, page.Width, page.Height, activeTemplate))
+                    .ToArray(),
+                AmbiguousLineAnchorRows = ambiguousAnchorRows,
+                RelativeRecognizedLabels = labels.Select(label => new RelativeLabelCandidate(
+                    label.Label,
+                    label.Bounds,
+                    ToRelativeBounds(label.Bounds, page.Width, page.Height))).ToArray(),
                 UnanchoredTextRows = lineCandidates.Count == 0
                     ? rows.Select(row => new UnanchoredTextRowDiagnostic(
                         Hull(row.Words.Select(word => word.Bounds).ToArray()),
@@ -204,14 +217,17 @@ public sealed class PdfLayoutDiagnosticService
                 .ToArray();
             var footerOnlyCandidate = page.OrderLineCandidates.Count == 0 &&
                 page.UnanchoredTextRows.Count > 0 &&
-                page.UnanchoredTextRows.All(row => row.Bounds.Top <= Profile.FooterTopBoundaryPoints + 0.5) &&
+                page.UnanchoredTextRows.All(row => row.Bounds.Top <= Profile.FooterTopBoundary(page.HeightPoints) + 0.5) &&
                 repeatedCandidates.Any(candidate => candidate.MatchingPageCount == pages.Count &&
                     page.UnanchoredTextRows.Any(row => BoundsMatch(row.Bounds, candidate.Bounds)));
+            var footerBoundedPage = TryBoundFinalLineAtFooterBand(page);
 
-            return page with
+            return footerBoundedPage with
             {
                 RepeatedBottomRowCandidates = repeatedCandidates,
-                IsFooterOnlyPageCandidate = footerOnlyCandidate
+                IsFooterOnlyPageCandidate = footerOnlyCandidate,
+                PageClassifications = ClassifyPage(footerBoundedPage, footerOnlyCandidate),
+                UnexplainedRows = FindUnexplainedRows(footerBoundedPage, repeatedCandidates, footerOnlyCandidate)
             };
         }).ToArray();
 
@@ -221,7 +237,8 @@ public sealed class PdfLayoutDiagnosticService
             var page = pagesWithFooterCandidates[index];
             var nextPage = pagesWithFooterCandidates[index + 1];
             var finalCandidate = page.OrderLineCandidates.LastOrDefault();
-            if (finalCandidate is null || finalCandidate.LowerBoundaryKind != "NoLowerBoundaryDetected")
+            if (finalCandidate is null || finalCandidate.LowerBoundaryKind is not
+                ("NoLowerBoundaryDetected" or "FooterBandBoundary"))
             {
                 continue;
             }
@@ -236,11 +253,53 @@ public sealed class PdfLayoutDiagnosticService
         }
 
         return new LayoutDiagnosticReport(
-            SchemaVersion: 8,
+            SchemaVersion: 11,
             PageCount: pagesWithFooterCandidates.Length,
             PagesWithSelectableText: pagesWithFooterCandidates.Count(page => page.HasSelectableText),
             Pages: pagesWithFooterCandidates,
             CrossPageContinuationReviews: continuationReviews);
+    }
+
+    private static PageLayoutDiagnostic TryBoundFinalLineAtFooterBand(PageLayoutDiagnostic page)
+    {
+        var finalLine = page.OrderLineCandidates.LastOrDefault();
+        var footerTop = Profile.FooterTopBoundary(page.HeightPoints);
+        if (finalLine is null || finalLine.LowerBoundaryKind != "NoLowerBoundaryDetected" ||
+            finalLine.AnchorRowBounds.Top <= footerTop ||
+            !page.StructuralRows.Any(row => row.IsFooterBandCandidate && !row.IsPageNumberCandidate))
+        {
+            return page;
+        }
+
+        var trailingBodyRows = finalLine.UnassignedTrailingTableRows
+            .Where(bounds => bounds.Top > footerTop && bounds.Bottom > footerTop)
+            .ToArray();
+        var groupBounds = finalLine.AssociatedTableRowsBounds;
+        if (groupBounds is null)
+        {
+            return page;
+        }
+
+        var boundedLine = finalLine with
+        {
+            LowerBoundaryKind = "FooterBandBoundary",
+            CandidateVerticalSlotBounds = new DiagnosticBounds(
+                0,
+                footerTop,
+                page.WidthPoints,
+                finalLine.AnchorRowBounds.Top),
+            AssociatedTableRowsBounds = trailingBodyRows.Length == 0
+                ? groupBounds
+                : Hull(groupBounds, Hull(trailingBodyRows)),
+            UnassignedTrailingTableRows = []
+        };
+        var lines = page.OrderLineCandidates.Take(page.OrderLineCandidates.Count - 1)
+            .Append(boundedLine)
+            .ToArray();
+        var warnings = page.Warnings
+            .Where(warning => !warning.StartsWith("The final line candidate has no verified lower boundary.", StringComparison.Ordinal))
+            .ToArray();
+        return page with { OrderLineCandidates = lines, Warnings = warnings };
     }
 
     private static IReadOnlyList<DiagnosticBounds> FindLeadingTableRows(
@@ -258,10 +317,191 @@ public sealed class PdfLayoutDiagnosticService
             .ToArray();
     }
 
-    private static string RowSignature(WordRow row) => string.Join(" ", row.Words
+    private static string RowSignature(WordRow row, double pageWidth, double footerTop) => string.Join(" ", row.Words
         .OrderBy(word => word.Bounds.Left)
-        .Select(word => word.Normalized)
+        .Select(word => word.Bounds.CenterX >= pageWidth * 0.8 && row.Baseline <= footerTop &&
+                        NumericCellPattern.IsMatch(word.Normalized)
+            ? "<page-number>"
+            : word.Normalized)
         .Where(value => value.Length > 0));
+
+    private static StructuralRowDiagnostic CreateStructuralRow(
+        WordRow row,
+        double pageWidth,
+        double pageHeight,
+        TableColumnTemplate? template)
+    {
+        var bounds = Hull(row.Words.Select(word => word.Bounds).ToArray());
+        var normalizedWords = row.Words.Select(word => word.Normalized).ToArray();
+        var tableHeaders = Profile.TableHeaderPositions
+            .Where(pair => normalizedWords.Contains(NormalizeForMatch(pair.Key), StringComparer.OrdinalIgnoreCase))
+            .Select(pair => pair.Key)
+            .ToArray();
+        var fixedLabels = row.Words
+            .Where(word => Profile.FixedLabelAliases.ContainsKey(word.Normalized))
+            .Select(word => Profile.FixedLabelAliases[word.Normalized])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var hasDateCandidate = row.Words.Any(word => DatePattern.IsMatch(word.Normalized));
+        var numericCandidates = row.Words.Where(word => NumericCellPattern.IsMatch(word.Normalized)).ToArray();
+        var quantityCandidates = template is null
+            ? []
+            : numericCandidates.Where(word => template.QuantityBand.Contains(word.Bounds.CenterX)).ToArray();
+        var dateCandidates = template is null
+            ? []
+            : row.Words.Where(word => template.DeliveryBand.Contains(word.Bounds.CenterX) &&
+                                      DatePattern.IsMatch(word.Normalized)).ToArray();
+        var unitCenter = template?.UnitCenter ?? Profile.TableHeaderPositions["Enhed"].CenterX;
+        var unitCandidates = row.Words.Count(word =>
+            (template?.UnitBand.Contains(word.Bounds.CenterX) ?? Math.Abs(word.Bounds.CenterX - unitCenter) <= 16) &&
+            !NumericCellPattern.IsMatch(word.Normalized) &&
+            !DatePattern.IsMatch(word.Normalized));
+        var cellCandidates = new List<StructuralCellCandidate>();
+        foreach (var word in row.Words)
+        {
+            string? role = null;
+            if (DatePattern.IsMatch(word.Normalized) &&
+                (template is null || template.DeliveryBand.Contains(word.Bounds.CenterX)))
+            {
+                role = "date";
+            }
+            else if (NumericCellPattern.IsMatch(word.Normalized) &&
+                     template is not null && template.QuantityBand.Contains(word.Bounds.CenterX))
+            {
+                role = "quantity";
+            }
+            else if (NumericCellPattern.IsMatch(word.Normalized) &&
+                     word.Bounds.CenterX < (template?.LineNumberRight ?? Profile.TableHeaderPositions["Varenummer"].Left) &&
+                     Regex.IsMatch(word.Normalized, @"^\d{1,3}$", RegexOptions.CultureInvariant))
+            {
+                role = "line-number";
+            }
+            else if ((template?.UnitBand.Contains(word.Bounds.CenterX) ?? Math.Abs(word.Bounds.CenterX - unitCenter) <= 16) &&
+                     !NumericCellPattern.IsMatch(word.Normalized) &&
+                     !DatePattern.IsMatch(word.Normalized))
+            {
+                role = "unit";
+            }
+
+            if (role is not null)
+            {
+                cellCandidates.Add(new StructuralCellCandidate(
+                    role,
+                    word.Bounds,
+                    ToRelativeBounds(word.Bounds, pageWidth, pageHeight)));
+            }
+        }
+
+        return new StructuralRowDiagnostic(
+            bounds,
+            ToRelativeBounds(bounds, pageWidth, pageHeight),
+            row.Words.Count,
+            numericCandidates.Length,
+            hasDateCandidate,
+            dateCandidates.Length > 0,
+            quantityCandidates.Length > 0,
+            unitCandidates > 0,
+            row.Words.Any(word => word.Bounds.CenterX < (template?.LineNumberRight ?? Profile.TableHeaderPositions["Varenummer"].Left) &&
+                                  Regex.IsMatch(word.Normalized, @"^\d{1,3}$", RegexOptions.CultureInvariant)),
+            bounds.Top <= Profile.FooterTopBoundary(pageHeight) + 0.5,
+            bounds.Bottom <= pageHeight * 0.02 && bounds.Right >= pageWidth * 0.8 &&
+            bounds.Width <= pageWidth * 0.2 && numericCandidates.Length > 0,
+            tableHeaders,
+            fixedLabels,
+            cellCandidates);
+    }
+
+    private static IReadOnlyList<PageClassificationCandidate> ClassifyPage(
+        PageLayoutDiagnostic page,
+        bool footerOnlyCandidate)
+    {
+        var classifications = new List<PageClassificationCandidate>();
+        if (page.OrderLineCandidates.Count > 0)
+        {
+            classifications.Add(new PageClassificationCandidate(
+                page.TableHeaderSourcePage == page.PageNumber ? "order-content" : "continuation-content",
+                true,
+                page.TableHeaderSourcePage == page.PageNumber
+                    ? "At least one row has aligned, corroborating line-anchor evidence."
+                    : "Line candidates use aligned, corroborating cells and a compatible inherited header."));
+        }
+
+        var recognizedTotals = page.FinancialSummaryLabelCandidates
+            .Select(label => label.Label)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var hasSomeTotals = recognizedTotals.Count > 0;
+        if (hasSomeTotals)
+        {
+            var complete = Profile.RequiredFinancialSummaryLabels.IsSubsetOf(recognizedTotals);
+            classifications.Add(new PageClassificationCandidate(
+                complete ? "totals" : "partial-totals",
+                complete,
+                complete
+                    ? "All required whitelisted financial-summary labels were found on this page."
+                    : "Some whitelisted financial-summary labels were found, but the required set is incomplete."));
+        }
+
+        if (footerOnlyCandidate)
+        {
+            classifications.Add(new PageClassificationCandidate(
+                "footer-only",
+                true,
+                "No line anchors were found; all text rows fall in the footer band and a matching footer row repeats on every page."));
+        }
+
+        if (classifications.Count == 0)
+        {
+            classifications.Add(new PageClassificationCandidate(
+                page.HasSelectableText ? "unclassified-text" : "no-selectable-text",
+                false,
+                page.HasSelectableText
+                    ? "Selectable text exists, but no verified order-line, totals, or footer-only classification applies."
+                    : "No selectable text was found."));
+        }
+
+        return classifications;
+    }
+
+    private static IReadOnlyList<UnexplainedStructuralRow> FindUnexplainedRows(
+        PageLayoutDiagnostic page,
+        IReadOnlyList<RepeatedBottomRowCandidate> repeatedFooterCandidates,
+        bool footerOnlyCandidate)
+    {
+        if (footerOnlyCandidate)
+        {
+            return [];
+        }
+
+        var recognizedLabels = page.RecognizedFixedLabels.Select(label => label.Bounds).ToArray();
+        var headers = page.StructuralRows
+            .Where(row => row.TableHeaderLabels.Count > 0)
+            .Select(row => row.Bounds)
+            .ToArray();
+        var lineRows = page.OrderLineCandidates
+            .SelectMany(candidate => candidate.AssociatedTableRowsBounds is { } associated
+                ? new[] { candidate.AnchorRowBounds, associated }
+                : new[] { candidate.AnchorRowBounds })
+            .ToArray();
+        var totalsRows = page.FinancialSummaryLabelCandidates.Select(label => label.Bounds).ToArray();
+        var footerRows = repeatedFooterCandidates.Select(candidate => candidate.Bounds).ToArray();
+
+        return page.StructuralRows
+            .Where(row => !row.IsPageNumberCandidate &&
+                          !row.IsFooterBandCandidate &&
+                          !headers.Any(bounds => VerticallyOverlaps(bounds, row.Bounds)) &&
+                          !lineRows.Any(bounds => VerticallyOverlaps(bounds, row.Bounds)) &&
+                          !totalsRows.Any(bounds => VerticallyOverlaps(bounds, row.Bounds)) &&
+                          !footerRows.Any(bounds => VerticallyOverlaps(bounds, row.Bounds)) &&
+                          !recognizedLabels.Any(bounds => VerticallyOverlaps(bounds, row.Bounds)))
+            .Select(row => new UnexplainedStructuralRow(row.Bounds, row.RelativeBounds, row.WordCount))
+            .ToArray();
+    }
+
+    private static bool VerticallyOverlaps(DiagnosticBounds first, DiagnosticBounds second) =>
+        first.Bottom <= second.Top && second.Bottom <= first.Top;
+
+    private static RelativeDiagnosticBounds ToRelativeBounds(DiagnosticBounds bounds, double width, double height) =>
+        new(bounds.Left / width, bounds.Bottom / height, bounds.Right / width, bounds.Top / height);
 
     private static bool BoundsMatch(DiagnosticBounds first, DiagnosticBounds second) =>
         Math.Abs(first.Left - second.Left) <= 0.5 &&
@@ -428,38 +668,59 @@ public sealed class PdfLayoutDiagnosticService
                 row.Words.Any(word => word.Normalized.Equals("enhed", StringComparison.OrdinalIgnoreCase)))
             .ToArray();
 
-    private static bool HeaderMatchesVerifiedPositions(WordRow row)
+    private static bool HeaderMatchesVerifiedPositions(WordRow row, double pageWidth, double pageHeight)
     {
-        foreach (var expectedLabel in Profile.TableHeaderPositions.Keys)
+        var knownHeaders = Profile.TableHeaderPositions
+            .Select(pair => (pair.Key, Expected: pair.Value))
+            .ToArray();
+        var actualHeaders = new List<(string Label, DiagnosticBounds Bounds, double ExpectedCenter)>();
+        foreach (var item in knownHeaders)
         {
-            var word = FindWord(row, NormalizeForMatch(expectedLabel));
-            if (word is null || !Profile.MatchesTableHeader(expectedLabel, word.Bounds))
+            var word = FindWord(row, NormalizeForMatch(item.Key));
+            if (word is null || word.Bounds.Left < 0 || word.Bounds.Right > pageWidth ||
+                word.Bounds.Bottom < 0 || word.Bounds.Top > pageHeight)
+            {
+                return false;
+            }
+
+            actualHeaders.Add((item.Key, word.Bounds, item.Expected.CenterX / Profile.PageWidthPoints));
+        }
+
+        if (actualHeaders.Zip(actualHeaders.Skip(1), (left, right) => left.Bounds.CenterX < right.Bounds.CenterX)
+            .Any(isOrdered => !isOrdered))
+        {
+            return false;
+        }
+
+        var first = actualHeaders[0];
+        var last = actualHeaders[^1];
+        var expectedSpan = last.ExpectedCenter - first.ExpectedCenter;
+        var actualSpan = (last.Bounds.CenterX - first.Bounds.CenterX) / pageWidth;
+        if (expectedSpan <= 0)
+        {
+            return false;
+        }
+
+        var scale = actualSpan / expectedSpan;
+        var translation = first.Bounds.CenterX / pageWidth - scale * first.ExpectedCenter;
+        if (Math.Abs(scale - 1) > Profile.SupportedHeaderScaleDelta ||
+            Math.Abs(translation) > Profile.SupportedHeaderTranslationRatio)
+        {
+            return false;
+        }
+
+        foreach (var item in actualHeaders)
+        {
+            var predicted = (scale * item.ExpectedCenter + translation) * pageWidth;
+            if (Math.Abs(item.Bounds.CenterX - predicted) > pageWidth * Profile.HeaderFitResidualRatio)
             {
                 return false;
             }
         }
 
-        return true;
-    }
-
-    private static bool IsFinancialHeaderAtVerifiedPosition(
-        IReadOnlyList<WordRow> rows,
-        FinancialHeaderBounds header)
-    {
-        foreach (var row in rows)
-        {
-            var unitPrice = FindWord(row, "enhedspris");
-            var amount = FindWord(row, "beløb");
-            if (unitPrice is not null && amount is not null &&
-                Profile.MatchesTableHeader("Enhedspris", unitPrice.Bounds) &&
-                Profile.MatchesTableHeader("Beløb", amount.Bounds) &&
-                Hull(unitPrice.Bounds, amount.Bounds) == header.HeaderLabelBounds)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        var expectedHeaderY = knownHeaders.Average(item => (item.Expected.Bottom + item.Expected.Top) / 2) /
+                              Profile.PageHeightPoints;
+        return Math.Abs(row.Baseline / pageHeight - expectedHeaderY) <= Profile.HeaderVerticalPositionToleranceRatio;
     }
 
     private static bool HasRecognizedFinancialSummaryRow(IReadOnlyList<WordRow> rows)
@@ -487,7 +748,7 @@ public sealed class PdfLayoutDiagnosticService
         DiagnosticBounds mediaBox,
         int rotation)
     {
-        if (!HeaderMatchesVerifiedPositions(header))
+        if (!HeaderMatchesVerifiedPositions(header, page.Width, page.Height))
         {
             return null;
         }
@@ -496,7 +757,10 @@ public sealed class PdfLayoutDiagnosticService
         var delivery = FindWord(header, "levering");
         var quantity = FindWord(header, "antal");
         var unit = FindWord(header, "enhed");
-        if (description is null || delivery is null || quantity is null || unit is null)
+        var itemNumber = FindWord(header, "varenummer");
+        var unitPrice = FindWord(header, "enhedspris");
+        if (description is null || delivery is null || quantity is null || unit is null ||
+            itemNumber is null || unitPrice is null)
         {
             return null;
         }
@@ -514,7 +778,10 @@ public sealed class PdfLayoutDiagnosticService
         var quantityBand = new HorizontalBand(
             dateBand.Right,
             (quantity.Bounds.CenterX + unit.Bounds.CenterX) / 2);
-        if (dateBand.Width <= 0 || quantityBand.Width <= 0)
+        var unitBand = new HorizontalBand(
+            quantityBand.Right,
+            (unit.Bounds.CenterX + unitPrice.Bounds.CenterX) / 2);
+        if (dateBand.Width <= 0 || quantityBand.Width <= 0 || unitBand.Width <= 0)
         {
             return null;
         }
@@ -530,7 +797,9 @@ public sealed class PdfLayoutDiagnosticService
             cropBox.Left,
             unit.Bounds.Right,
             dateBand,
-            quantityBand);
+            quantityBand,
+            unitBand,
+            itemNumber.Bounds.Left);
     }
 
     private static WordInfo? FindWord(WordRow row, string normalizedLabel) =>
@@ -555,9 +824,11 @@ public sealed class PdfLayoutDiagnosticService
     private static IReadOnlyList<OrderLineCandidate> FindLineCandidates(
         IReadOnlyList<WordRow> rows,
         TableColumnTemplate template,
-        bool headerPresentOnPage)
+        bool headerPresentOnPage,
+        out IReadOnlyList<DiagnosticBounds> ambiguousAnchorRows)
     {
         var anchors = new List<(WordRow Row, DiagnosticBounds Bounds)>();
+        var ambiguous = new List<DiagnosticBounds>();
         foreach (var row in rows)
         {
             if (headerPresentOnPage && row.Baseline >= template.HeaderBaseline)
@@ -565,12 +836,34 @@ public sealed class PdfLayoutDiagnosticService
                 continue;
             }
 
-            var hasDateInDeliveryColumn = row.Words.Any(word =>
-                template.DeliveryBand.Contains(word.Bounds.CenterX) && DatePattern.IsMatch(word.Normalized));
-            var hasQuantityInQuantityColumn = row.Words.Any(word =>
-                template.QuantityBand.Contains(word.Bounds.CenterX) && NumericCellPattern.IsMatch(word.Normalized));
+            var dateCells = row.Words.Where(word =>
+                template.DeliveryBand.Contains(word.Bounds.CenterX) && DatePattern.IsMatch(word.Normalized)).ToArray();
+            var quantityCells = row.Words.Where(word =>
+                template.QuantityBand.Contains(word.Bounds.CenterX) && NumericCellPattern.IsMatch(word.Normalized)).ToArray();
+            var unitCells = row.Words.Where(word =>
+                template.UnitBand.Contains(word.Bounds.CenterX) &&
+                !NumericCellPattern.IsMatch(word.Normalized) &&
+                !DatePattern.IsMatch(word.Normalized)).ToArray();
+            var lineNumberCells = row.Words.Where(word =>
+                word.Bounds.CenterX < template.LineNumberRight &&
+                Regex.IsMatch(word.Normalized, @"^\d{1,3}$", RegexOptions.CultureInvariant)).ToArray();
 
-            if (!hasDateInDeliveryColumn || !hasQuantityInQuantityColumn)
+            if (dateCells.Length > 1 || quantityCells.Length > 1 || lineNumberCells.Length > 1)
+            {
+                var bounds = GetTableRowBounds(row, template.TableLeft, template.TableRight);
+                if (bounds is not null &&
+                    (dateCells.Length > 0 || quantityCells.Length > 0 || lineNumberCells.Length > 0))
+                {
+                    ambiguous.Add(bounds);
+                }
+                continue;
+            }
+
+            var hasDate = dateCells.Length == 1;
+            var hasQuantity = quantityCells.Length == 1;
+            var hasLineNumber = lineNumberCells.Length == 1;
+            var hasUnit = unitCells.Length == 1;
+            if (!(hasDate && hasQuantity || hasLineNumber && (hasDate || hasQuantity || hasUnit)))
             {
                 continue;
             }
@@ -603,7 +896,7 @@ public sealed class PdfLayoutDiagnosticService
 
             var groupedRows = lowerBoundary.Y is null
                 ? new List<DiagnosticBounds> { anchor.Bounds }
-                    .Concat(trailingRows.Where(bounds => bounds.Top > Profile.FooterTopBoundaryPoints))
+                    .Concat(trailingRows.Where(bounds => bounds.Top > Profile.FooterTopBoundary(template.PageHeight)))
                     .ToList()
                 : rows
                     .Where(row => row.Baseline <= anchor.Row.Baseline + 1 && row.Baseline > lowerBoundary.Y.Value)
@@ -623,10 +916,42 @@ public sealed class PdfLayoutDiagnosticService
                 groupedRows.Count > 0 ? Hull(groupedRows) : null,
                 lowerBoundary.Kind,
                 slotBounds,
-                trailingRows));
+                trailingRows)
+            {
+                AnchorEvidence = BuildAnchorEvidence(anchor.Row, template)
+            });
         }
 
+        ambiguousAnchorRows = ambiguous;
         return candidates;
+    }
+
+    private static IReadOnlyList<string> BuildAnchorEvidence(WordRow row, TableColumnTemplate template)
+    {
+        var evidence = new List<string>();
+        if (row.Words.Any(word => word.Bounds.CenterX < template.LineNumberRight &&
+                                  Regex.IsMatch(word.Normalized, @"^\d{1,3}$", RegexOptions.CultureInvariant)))
+        {
+            evidence.Add("line-number");
+        }
+        if (row.Words.Any(word => template.DeliveryBand.Contains(word.Bounds.CenterX) &&
+                                  DatePattern.IsMatch(word.Normalized)))
+        {
+            evidence.Add("delivery-date");
+        }
+        if (row.Words.Any(word => template.QuantityBand.Contains(word.Bounds.CenterX) &&
+                                  NumericCellPattern.IsMatch(word.Normalized)))
+        {
+            evidence.Add("quantity");
+        }
+        if (row.Words.Any(word => template.UnitBand.Contains(word.Bounds.CenterX) &&
+                                  !NumericCellPattern.IsMatch(word.Normalized) &&
+                                  !DatePattern.IsMatch(word.Normalized)))
+        {
+            evidence.Add("unit");
+        }
+
+        return evidence;
     }
 
     private static DiagnosticBounds? GetTableRowBounds(WordRow row, double tableLeft, double tableRight)
@@ -727,8 +1052,12 @@ public sealed class PdfLayoutDiagnosticService
         double TableLeft,
         double TableRight,
         HorizontalBand DeliveryBand,
-        HorizontalBand QuantityBand)
+        HorizontalBand QuantityBand,
+        HorizontalBand UnitBand,
+        double LineNumberRight)
     {
+        public double UnitCenter => (UnitBand.Left + UnitBand.Right) / 2;
+
         public bool Matches(Page page, DiagnosticBounds cropBox, DiagnosticBounds mediaBox, int rotation) =>
             rotation == Rotation &&
             Math.Abs(page.Width - PageWidth) <= 0.5 &&
@@ -798,10 +1127,44 @@ public sealed record PageLayoutDiagnostic(
     public IReadOnlyList<RepeatedBottomRowCandidate> RepeatedBottomRowCandidates { get; init; } = [];
     public IReadOnlyList<DiagnosticBounds> LeadingTableRowsBeforeFirstLine { get; init; } = [];
     public IReadOnlyList<UnanchoredTextRowDiagnostic> UnanchoredTextRows { get; init; } = [];
+    public IReadOnlyList<StructuralRowDiagnostic> StructuralRows { get; init; } = [];
+    public IReadOnlyList<DiagnosticBounds> AmbiguousLineAnchorRows { get; init; } = [];
+    public IReadOnlyList<RelativeLabelCandidate> RelativeRecognizedLabels { get; init; } = [];
+    public IReadOnlyList<UnexplainedStructuralRow> UnexplainedRows { get; init; } = [];
+    public IReadOnlyList<PageClassificationCandidate> PageClassifications { get; init; } = [];
     public bool IsFooterOnlyPageCandidate { get; init; }
 }
 
 public sealed record UnanchoredTextRowDiagnostic(DiagnosticBounds Bounds, int WordCount);
+public sealed record StructuralRowDiagnostic(
+    DiagnosticBounds Bounds,
+    RelativeDiagnosticBounds RelativeBounds,
+    int WordCount,
+    int NumericCellCandidateCount,
+    bool HasDateLikeCellCandidate,
+    bool HasDateCandidateInDeliveryBand,
+    bool HasQuantityCandidateInQuantityBand,
+    bool HasUnitCandidateNearUnitColumn,
+    bool HasLeadingIntegerCandidate,
+    bool IsFooterBandCandidate,
+    bool IsPageNumberCandidate,
+    IReadOnlyList<string> TableHeaderLabels,
+    IReadOnlyList<string> WhitelistedLabels,
+    IReadOnlyList<StructuralCellCandidate> CandidateCells);
+public sealed record StructuralCellCandidate(
+    string Role,
+    DiagnosticBounds Bounds,
+    RelativeDiagnosticBounds RelativeBounds);
+public sealed record RelativeLabelCandidate(
+    string Label,
+    DiagnosticBounds Bounds,
+    RelativeDiagnosticBounds RelativeBounds);
+public sealed record UnexplainedStructuralRow(
+    DiagnosticBounds Bounds,
+    RelativeDiagnosticBounds RelativeBounds,
+    int WordCount);
+public sealed record PageClassificationCandidate(string Classification, bool SupportedByCurrentEvidence, string Reason);
+public sealed record RelativeDiagnosticBounds(double Left, double Bottom, double Right, double Top);
 
 public sealed record DiagnosticBounds(double Left, double Bottom, double Right, double Top)
 {
@@ -821,7 +1184,10 @@ public sealed record OrderLineCandidate(
     DiagnosticBounds? AssociatedTableRowsBounds,
     string LowerBoundaryKind,
     DiagnosticBounds? CandidateVerticalSlotBounds,
-    IReadOnlyList<DiagnosticBounds> UnassignedTrailingTableRows);
+    IReadOnlyList<DiagnosticBounds> UnassignedTrailingTableRows)
+{
+    public IReadOnlyList<string> AnchorEvidence { get; init; } = [];
+}
 public sealed record RepeatedBottomRowCandidate(DiagnosticBounds Bounds, int MatchingPageCount);
 public sealed record CrossPageContinuationReview(
     int PreviousPageNumber,

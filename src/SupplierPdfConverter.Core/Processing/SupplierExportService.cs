@@ -10,7 +10,12 @@ public sealed class SupplierExportService
     private readonly RedactionPlanBuilder _planBuilder = new();
     private readonly LocalPdfRasterPipeline _raster = new();
 
-    public void Export(string sourcePath, string destinationPath, IReadOnlyList<SupplierNoteInput> notes)
+    public bool Export(
+        string sourcePath,
+        string destinationPath,
+        IReadOnlyList<SupplierNoteInput> notes,
+        bool hasReviewWarning = false,
+        bool canPlaceNotes = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
@@ -29,11 +34,13 @@ public sealed class SupplierExportService
         }
 
         var report = _diagnostics.Analyze(sourceFullPath);
-        var plans = _planBuilder.Build(report).ToDictionary(plan => plan.PageNumber);
+        var planReview = _planBuilder.BuildForUserReview(report);
+        var plans = planReview.Plans.ToDictionary(plan => plan.PageNumber);
         var geometry = report.Pages.Select(page => new PageGeometryInput(page.WidthPoints, page.HeightPoints)).ToArray();
         var sourcePages = _raster.Render(sourceFullPath, geometry);
         var processedImages = new List<SKBitmap>(sourcePages.Count);
         var temporaryOutput = Path.Combine(Path.GetDirectoryName(destination)!, $".{Guid.NewGuid():N}.supplier.tmp.pdf");
+        var exportHasWarning = !planReview.IsFullyVerified || hasReviewWarning || (notes.Count > 0 && !canPlaceNotes);
 
         try
         {
@@ -43,7 +50,13 @@ public sealed class SupplierExportService
                 var bitmap = _raster.ApplyOpaqueMasks(sourcePages[index], plans[pageNumber].OpaqueMasks);
                 try
                 {
-                    DrawNotes(bitmap, notes.Where(note => note.PageNumber == pageNumber));
+                    if (canPlaceNotes)
+                    {
+                        if (DrawNotes(bitmap, notes.Where(note => note.PageNumber == pageNumber)))
+                        {
+                            exportHasWarning = true;
+                        }
+                    }
                     processedImages.Add(bitmap);
                 }
                 catch
@@ -55,6 +68,7 @@ public sealed class SupplierExportService
 
             _raster.WriteImageOnlyPdf(temporaryOutput, sourcePages, processedImages);
             File.Move(temporaryOutput, destination, overwrite: true);
+            return exportHasWarning;
         }
         finally
         {
@@ -64,8 +78,9 @@ public sealed class SupplierExportService
         }
     }
 
-    private static void DrawNotes(SKBitmap bitmap, IEnumerable<SupplierNoteInput> notes)
+    private static bool DrawNotes(SKBitmap bitmap, IEnumerable<SupplierNoteInput> notes)
     {
+        var hadOverflow = false;
         using var canvas = new SKCanvas(bitmap);
         using var typeface = SKTypeface.FromFamilyName("Arial", SKFontStyle.Normal);
         var fontSize = 8.5f * LocalPdfRasterPipeline.DefaultDpi / 72f;
@@ -84,7 +99,8 @@ public sealed class SupplierExportService
             var lines = Wrap(note.Text, font, paint, maxWidth);
             if (lines.Count * lineHeight > height - padding)
             {
-                throw new NoteOverflowException(note.Placement.OrderLineId);
+                hadOverflow = true;
+                continue;
             }
 
             var baseline = top + padding + fontSize;
@@ -96,6 +112,7 @@ public sealed class SupplierExportService
         }
 
         canvas.Flush();
+        return hadOverflow;
     }
 
     private static List<string> Wrap(string text, SKFont font, SKPaint paint, float maxWidth)
@@ -148,6 +165,3 @@ public sealed class SupplierExportService
 }
 
 public sealed record SupplierNoteInput(int PageNumber, NoteFieldPlacement Placement, string Text);
-
-public sealed class NoteOverflowException(string orderLineId)
-    : InvalidOperationException($"The note for order line {orderLineId} does not fit its field.");

@@ -19,6 +19,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     public bool IsEditorActive => Editor is not null;
     public bool IsBusy { get; private set; }
     public bool IsExportSafe => _preparedPreview?.IsExportSafe == true;
+    public bool CanSave => _sourcePath is not null && Editor is not null && !IsBusy;
     public string SuggestedOutputFileName => _sourcePath is null
         ? "supplier.pdf"
         : $"{Path.GetFileNameWithoutExtension(_sourcePath)}_supplier.pdf";
@@ -60,6 +61,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             ClearPreparedPreview();
             IsBusy = true;
             OnPropertyChanged(nameof(IsBusy));
+            OnPropertyChanged(nameof(CanSave));
             SetStatus("Kontrollerer dokumentlayout og opretter leverandørvisning...");
             _preparedPreview = new SupplierPreviewService().Prepare(path);
             _sourcePath = Path.GetFullPath(path);
@@ -67,9 +69,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(Editor));
             OnPropertyChanged(nameof(IsEditorActive));
             OnPropertyChanged(nameof(IsExportSafe));
+            OnPropertyChanged(nameof(CanSave));
             SetStatus(_preparedPreview.IsExportSafe
                 ? "Leverandørvisning klar. Noter kan redigeres direkte i dokumentet."
-                : "Kun kontrolvisning: layoutet kunne ikke verificeres. Eksport er deaktiveret.",
+                : _preparedPreview.CanPlaceNotes
+                    ? "Advarsel: brede redigeringsmasker bruges. Kontrollér siderne; noter kan stadig tilføjes, og du kan gemme PDF'en."
+                    : "Advarsel: layout eller noteplacering kunne ikke verificeres. Notefelter er deaktiveret; kontrollér siderne, og du kan stadig gemme PDF'en.",
                 isWarning: !_preparedPreview.IsExportSafe);
         }
         catch
@@ -81,27 +86,34 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         {
             IsBusy = false;
             OnPropertyChanged(nameof(IsBusy));
+            OnPropertyChanged(nameof(CanSave));
         }
     }
 
     public bool SaveSupplierPdf(string destinationPath)
     {
-        if (_sourcePath is null || Editor is null || !IsExportSafe)
+        if (_sourcePath is null || Editor is null)
         {
-            SetStatus("Eksport er deaktiveret, indtil dokumentlayoutet er verificeret.", isWarning: true);
+            SetStatus("Indlæs en PDF, før du gemmer.", isWarning: true);
             return false;
         }
 
         try
         {
-            new SupplierExportService().Export(_sourcePath, destinationPath, Editor.GetNotes());
+            var reviewWarning = !IsExportSafe;
+            var exportHasWarning = new SupplierExportService().Export(
+                _sourcePath,
+                destinationPath,
+                Editor.GetNotes(),
+                reviewWarning,
+                _preparedPreview?.CanPlaceNotes == true);
+            if (exportHasWarning)
+            {
+                SetStatus("PDF gemt med advarsel. Kontrollér alle sider manuelt før brug.", isWarning: true);
+                return true;
+            }
             SetStatus("Leverandør-PDF gemt.");
             return true;
-        }
-        catch (NoteOverflowException)
-        {
-            SetStatus("En note er for lang til sit felt. Forkort noten, og prøv igen.", isWarning: true);
-            return false;
         }
         catch
         {
@@ -129,6 +141,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
 
         _sourcePath = null;
+        OnPropertyChanged(nameof(CanSave));
     }
 
     private void SetStatus(string message, bool isError = false, bool isWarning = false)

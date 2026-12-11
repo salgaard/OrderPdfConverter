@@ -5,6 +5,11 @@ using SupplierPdfConverter.Core.Processing;
 using SkiaSharp;
 using PDFtoImage;
 
+if (args.Length == 1 && args[0] == "--self-test-layout")
+{
+    return SyntheticLayoutSelfTest.Run();
+}
+
 if (args.Length == 4 && args[0] == "--render-page")
 {
     try

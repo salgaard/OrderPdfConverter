@@ -3,8 +3,8 @@ using SupplierPdfConverter.Core.Diagnostics;
 namespace SupplierPdfConverter.Core.Layout;
 
 /// <summary>
-/// Geometry verified in the local purchase and return diagnostic reports. This profile is
-/// used to recognize the expected format; it does not yet define an export mask.
+/// Shared bounds and tolerances for the known purchase/return order format. Export masks are
+/// created only from the page-specific bounds verified by the diagnostic service.
 /// </summary>
 public sealed class SharedDocumentLayoutProfile
 {
@@ -38,9 +38,12 @@ public sealed class SharedDocumentLayoutProfile
     public double PageWidthPoints => 595.44;
     public double PageHeightPoints => 841.68;
     public int PageRotationDegrees => 0;
-    public DiagnosticBounds ExpectedPageBox { get; } = new(0, 0, 595.44, 841.68);
     public double GeometryTolerancePoints => 0.5;
-    public double HeaderPositionTolerancePoints => 1.0;
+    public double SupportedPageScaleDelta => 0.03;
+    public double SupportedHeaderScaleDelta => 0.03;
+    public double SupportedHeaderTranslationRatio => 0.015;
+    public double HeaderFitResidualRatio => 0.005;
+    public double HeaderVerticalPositionToleranceRatio => 0.015;
     public double SummaryLabelHorizontalTolerancePoints => 1.0;
     /// <summary>Top of the repeated company footer, measured from the local return-order reports.</summary>
     public double FooterTopBoundaryPoints => 23.8;
@@ -49,6 +52,12 @@ public sealed class SharedDocumentLayoutProfile
     public double FinancialMaskPaddingPoints => 2.0;
     public double FinancialColumnHorizontalPaddingPoints => 6.0;
     public double FinancialColumnBottomPaddingPoints => 14.0;
+    public double FooterTopBoundary(double pageHeightPoints) =>
+        FooterTopBoundaryPoints * pageHeightPoints / PageHeightPoints;
+    public double ExpectedTableHeaderTop(double pageHeightPoints) =>
+        TableHeaderPositions.Values.Max(position => position.Top) * pageHeightPoints / PageHeightPoints;
+    public double TotalsMaskDepthBelowLabels(double pageHeightPoints) =>
+        TotalsMaskDepthBelowLabelsPoints * pageHeightPoints / PageHeightPoints;
     public IReadOnlyDictionary<string, ExpectedLabelPosition> TableHeaderPositions => ExpectedTableHeaders;
     public IReadOnlyDictionary<string, ExpectedLabelPosition> FinancialSummaryLabelPositions => ExpectedSummaryLabels;
 
@@ -94,14 +103,25 @@ public sealed class SharedDocumentLayoutProfile
         DiagnosticBounds mediaBox,
         DiagnosticBounds cropBox) =>
         rotationDegrees == PageRotationDegrees &&
-        Math.Abs(widthPoints - PageWidthPoints) <= GeometryTolerancePoints &&
-        Math.Abs(heightPoints - PageHeightPoints) <= GeometryTolerancePoints &&
-        MatchesBox(mediaBox, ExpectedPageBox) &&
-        MatchesBox(cropBox, ExpectedPageBox);
+        IsSupportedPageSize(widthPoints, heightPoints) &&
+        MatchesPageExtent(mediaBox, widthPoints, heightPoints) &&
+        MatchesPageExtent(cropBox, widthPoints, heightPoints);
 
-    public bool MatchesTableHeader(string label, DiagnosticBounds bounds) =>
-        TableHeaderPositions.TryGetValue(label, out var expected) &&
-        Matches(expected, bounds, HeaderPositionTolerancePoints);
+    public bool IsSupportedPageSize(double widthPoints, double heightPoints)
+    {
+        if (widthPoints <= 0 || heightPoints <= 0 ||
+            !double.IsFinite(widthPoints) || !double.IsFinite(heightPoints))
+        {
+            return false;
+        }
+
+        var widthScale = widthPoints / PageWidthPoints;
+        var heightScale = heightPoints / PageHeightPoints;
+        var aspectScale = widthScale / heightScale;
+        return Math.Abs(widthScale - 1) <= SupportedPageScaleDelta &&
+               Math.Abs(heightScale - 1) <= SupportedPageScaleDelta &&
+               Math.Abs(aspectScale - 1) <= 0.005;
+    }
 
     public bool MatchesFinancialSummaryLabel(string label, DiagnosticBounds bounds) =>
         FinancialSummaryLabelPositions.TryGetValue(label, out var expected) &&
@@ -117,11 +137,11 @@ public sealed class SharedDocumentLayoutProfile
          (Math.Abs(actual.Bottom - expected.Bottom) <= tolerance &&
           Math.Abs(actual.Top - expected.Top) <= tolerance));
 
-    private bool MatchesBox(DiagnosticBounds actual, DiagnosticBounds expected) =>
-        Math.Abs(actual.Left - expected.Left) <= GeometryTolerancePoints &&
-        Math.Abs(actual.Bottom - expected.Bottom) <= GeometryTolerancePoints &&
-        Math.Abs(actual.Right - expected.Right) <= GeometryTolerancePoints &&
-        Math.Abs(actual.Top - expected.Top) <= GeometryTolerancePoints;
+    private bool MatchesPageExtent(DiagnosticBounds actual, double width, double height) =>
+        Math.Abs(actual.Left) <= GeometryTolerancePoints &&
+        Math.Abs(actual.Bottom) <= GeometryTolerancePoints &&
+        Math.Abs(actual.Right - width) <= GeometryTolerancePoints &&
+        Math.Abs(actual.Top - height) <= GeometryTolerancePoints;
 }
 
 public sealed record ExpectedLabelPosition(
@@ -129,4 +149,7 @@ public sealed record ExpectedLabelPosition(
     double Right,
     double Bottom,
     double Top,
-    bool CheckVertical);
+    bool CheckVertical)
+{
+    public double CenterX => (Left + Right) / 2;
+}

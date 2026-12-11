@@ -1,11 +1,13 @@
 using SkiaSharp;
 using SupplierPdfConverter.Core;
 using SupplierPdfConverter.Core.Diagnostics;
+using SupplierPdfConverter.Core.Layout;
 
 namespace SupplierPdfConverter.Core.Processing;
 
 public sealed class SupplierPreviewService
 {
+    private static readonly SharedDocumentLayoutProfile Profile = SharedDocumentLayoutProfile.Verified;
     private readonly PdfLayoutDiagnosticService _diagnostics = new();
     private readonly RedactionPlanBuilder _planBuilder = new();
     private readonly LocalPdfRasterPipeline _raster = new();
@@ -14,38 +16,31 @@ public sealed class SupplierPreviewService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         var report = _diagnostics.Analyze(sourcePath);
-        Dictionary<int, PageRedactionPlan>? plans = null;
+        var planReview = _planBuilder.BuildForUserReview(report);
+        var plans = planReview.Plans.ToDictionary(plan => plan.PageNumber);
+
+        var placementsByPage = new Dictionary<int, IReadOnlyList<NoteFieldPlacement>>();
+        var notesSafe = true;
         try
         {
-            plans = _planBuilder.Build(report).ToDictionary(plan => plan.PageNumber);
+            foreach (var page in report.Pages)
+            {
+                var fields = page.OrderLineCandidates
+                    .Select(candidate => CreateNotePlacement(page, candidate))
+                    .ToArray();
+                EnsureNoteFieldsDoNotOverlap(fields, page.WidthPoints, page.HeightPoints, page.PageNumber);
+                EnsureNoteFieldsAvoidBottomMask(fields, page.HeightPoints, plans[page.PageNumber], page.PageNumber);
+                placementsByPage[page.PageNumber] = fields;
+            }
         }
         catch (InvalidDataException)
         {
-            // The user may inspect a clearly marked review preview, but export remains disabled.
+            notesSafe = false;
+            placementsByPage.Clear();
         }
 
-        var placementsByPage = new Dictionary<int, IReadOnlyList<NoteFieldPlacement>>();
-        var notesSafe = plans is not null;
-        if (notesSafe)
-        {
-            try
-            {
-                foreach (var page in report.Pages)
-                {
-                    var fields = page.OrderLineCandidates
-                        .Select(candidate => CreateNotePlacement(page.PageNumber, candidate, page.WidthPoints, page.HeightPoints))
-                        .ToArray();
-                    EnsureNoteFieldsDoNotOverlap(fields, page.WidthPoints, page.HeightPoints, page.PageNumber);
-                    placementsByPage[page.PageNumber] = fields;
-                }
-            }
-            catch (InvalidDataException)
-            {
-                notesSafe = false;
-            }
-        }
-
-        var exportSafe = plans is not null && notesSafe;
+        var canPlaceNotes = notesSafe && report.Pages.Any(page => page.OrderLineCandidates.Count > 0);
+        var exportSafe = planReview.IsFullyVerified && canPlaceNotes;
         var pageGeometry = report.Pages
             .Select(page => new PageGeometryInput(page.WidthPoints, page.HeightPoints))
             .ToArray();
@@ -61,14 +56,9 @@ public sealed class SupplierPreviewService
                 var pageNumber = previewPages.Count + 1;
                 var masked = _raster.ApplyOpaqueMasks(
                     sourcePage,
-                    plans is not null ? plans[pageNumber].OpaqueMasks : []);
+                    plans[pageNumber].OpaqueMasks);
                 try
                 {
-                    if (!exportSafe)
-                    {
-                        DrawReviewWarning(masked);
-                    }
-
                     var imagePath = Path.Combine(temporaryDirectory, $"page-{pageNumber}.png");
                     using (var image = SKImage.FromBitmap(masked))
                     using (var encoded = image.Encode(SKEncodedImageFormat.Png, 100))
@@ -77,7 +67,7 @@ public sealed class SupplierPreviewService
                         encoded.SaveTo(output);
                     }
 
-                    var noteFields = exportSafe ? placementsByPage[pageNumber] : [];
+                    var noteFields = canPlaceNotes ? placementsByPage[pageNumber] : [];
                     previewPages.Add(new PreviewPage(pageNumber, masked.Width, masked.Height, imagePath, noteFields));
                 }
                 finally
@@ -100,40 +90,34 @@ public sealed class SupplierPreviewService
             foreach (var page in sourcePages) page.Dispose();
         }
 
-        return new PreparedSupplierPreview(previewPages, temporaryDirectory, report, exportSafe);
+        return new PreparedSupplierPreview(previewPages, temporaryDirectory, report, exportSafe, canPlaceNotes);
     }
 
-    private static void DrawReviewWarning(SKBitmap image)
+    private static NoteFieldPlacement CreateNotePlacement(PageLayoutDiagnostic page, OrderLineCandidate candidate)
     {
-        using var canvas = new SKCanvas(image);
-        using var background = new SKPaint { Color = new SKColor(160, 20, 20, 230), IsAntialias = false };
-        using var textPaint = new SKPaint { Color = SKColors.White, IsAntialias = true };
-        using var typeface = SKTypeface.FromFamilyName("Arial", SKFontStyle.Bold);
-        using var font = new SKFont(typeface, Math.Max(30, image.Width / 48f));
-        var bannerHeight = image.Height * 0.075f;
-        canvas.DrawRect(new SKRect(0, 0, image.Width, bannerHeight), background);
-        canvas.DrawText("REVIEW ONLY - REDACTION NOT VERIFIED - DO NOT SEND", image.Width * 0.02f,
-            bannerHeight * 0.67f, SKTextAlign.Left, font, textPaint);
-        canvas.Flush();
-    }
+        var pageNumber = page.PageNumber;
+        var slot = candidate.CandidateVerticalSlotBounds
+            ?? throw new InvalidDataException($"A verified note slot is unavailable on page {pageNumber}.");
+        var priceHeader = page.FinancialColumnReference?.HeaderLabelBounds
+            ?? throw new InvalidDataException($"The financial column is not verified on page {pageNumber}.");
+        var pageWidthPoints = page.WidthPoints;
+        var pageHeightPoints = page.HeightPoints;
+        var left = priceHeader.Left;
+        var right = pageWidthPoints - 6;
+        var height = Math.Min(40, slot.Height - 8);
+        if (height < 18 || right - left < 40)
+        {
+            throw new InvalidDataException($"The verified note slot is too small on page {pageNumber}.");
+        }
 
-    private static NoteFieldPlacement CreateNotePlacement(
-        int pageNumber,
-        OrderLineCandidate candidate,
-        double pageWidthPoints,
-        double pageHeightPoints)
-    {
-        var left = 450.0;
-        var right = 590.0;
-        var height = 40.0;
         var preferredCenter = candidate.AssociatedTableRowsBounds?.CenterY ?? candidate.AnchorRowBounds.CenterY;
         var centerY = Math.Clamp(
             preferredCenter,
-            23.8 + height / 2 + 5,
-            pageHeightPoints - height / 2 - 5);
+            slot.Bottom + height / 2 + 3,
+            slot.Top - height / 2 - 3);
         var bottom = centerY - height / 2;
         var top = centerY + height / 2;
-        if (bottom < 23.8 || top > pageHeightPoints - 5)
+        if (bottom < slot.Bottom || top > slot.Top || bottom < Profile.FooterTopBoundary(pageHeightPoints))
         {
             throw new InvalidDataException($"A note field could not be placed safely on page {pageNumber}.");
         }
@@ -164,10 +148,41 @@ public sealed class SupplierPreviewService
             }
         }
     }
+
+    private static void EnsureNoteFieldsAvoidBottomMask(
+        IReadOnlyList<NoteFieldPlacement> fields,
+        double pageHeightPoints,
+        PageRedactionPlan plan,
+        int pageNumber)
+    {
+        if (fields.Count == 0 || plan.OpaqueMasks.Count == 0)
+        {
+            return;
+        }
+
+        var bottomMask = plan.OpaqueMasks.FirstOrDefault(mask =>
+            mask.Left <= 0.5 && mask.Right >= plan.OpaqueMasks.Max(candidate => candidate.Right) - 0.5 &&
+            mask.Bottom <= 0.5 && mask.Top < pageHeightPoints - 0.5);
+        if (bottomMask is null)
+        {
+            return;
+        }
+
+        foreach (var field in fields)
+        {
+            var fieldBottom = pageHeightPoints * (1 - field.Top - field.Height);
+            var fieldTop = pageHeightPoints * (1 - field.Top);
+            if (fieldBottom < bottomMask.Top && bottomMask.Bottom < fieldTop)
+            {
+                throw new InvalidDataException($"A note field overlaps the lower redaction area on page {pageNumber}.");
+            }
+        }
+    }
 }
 
 public sealed record PreparedSupplierPreview(
     IReadOnlyList<PreviewPage> Pages,
     string TemporaryDirectory,
     LayoutDiagnosticReport Layout,
-    bool IsExportSafe);
+    bool IsExportSafe,
+    bool CanPlaceNotes);

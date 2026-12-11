@@ -16,9 +16,29 @@ Choose a new report filename; the tool refuses to overwrite an existing report. 
 
 ## Current report status and continuation pages
 
-The diagnostic currently emits schema version 8. It includes `unassignedTrailingTableRows` below an unbounded final line and a page warning when the final candidate has no verified lower boundary. For pages with selectable text but no detected line anchors, `unanchoredTextRows` contains only each text row's bounding box and word count. `isFooterOnlyPageCandidate` is true only when all text rows lie in the verified footer band and a repeated footer row matches across every page. This is a conservative structural candidate, not proof by itself that the page is safe to export. Check `schemaVersion` before interpreting older reports.
+The diagnostic currently emits schema version 11. It reports page-relative bounds for recognized fixed labels, text-free row and cell candidates, anchor evidence, ambiguous anchor rows, unexplained rows, and page classification candidates with fixed reasons. Candidate cell roles (`line-number`, `date`, `quantity`, `unit`) are based on geometry and token shape only; their values are never written. Rows in the verified bottom footer band carry an `isFooterBandCandidate` flag, including when a one-page document offers no repeated-page comparison. A numeric token at the known lower-right page-number position is reported only as a boolean candidate. `unassignedTrailingTableRows` remains visible when a page-local footer boundary cannot be established. For pages with selectable text but no line anchors, `unanchoredTextRows` contains only each row's bounds and word count. Footer matching normalizes a lower-right numeric page token in memory; no row text or signature is serialized. These are diagnostic candidates, not export approval. Check `schemaVersion` before interpreting older reports.
 
-Continuation pages have no financial totals, as confirmed by the user. For the last line on a non-final continuation page, a missing next-line/totals boundary remains unresolved. The tool does not treat the page edge as a boundary. This line has no verified slot and must not be used for note placement or export.
+Schema 11 recognizes only A4-like portrait pages within 3% width/height scale of the shared profile, with matching page-sized media/crop extents and zero rotation. It accepts a table-header transform only when all known headers appear in order, fit within a 3% horizontal scale, 1.5% translation, and 0.5% page-width residual bound. Relative bounds are fractions of page width and height with the PDF lower-left origin; point bounds remain available. Row classifications can overlap when a page contains both order content and totals. These bounds are recognition limits, not permission to infer a second template.
+
+Run the current schema locally on the selectable-text originals using new output filenames:
+
+```powershell
+dotnet run --project tools/PdfLayoutDiagnostics -- "C:\path\to\purchase.pdf" "test_results/layouts/purchase-schema11.json"
+dotnet run --project tools/PdfLayoutDiagnostics -- "C:\path\to\return.pdf" "test_results/layouts/return-schema11.json"
+dotnet run --project tools/PdfLayoutDiagnostics -- "C:\path\to\failed-order.pdf" "test_results/layouts/failed-order-schema11.json"
+```
+
+The command refuses to overwrite an existing report. Review the report locally against the rendered pages before sharing it; do not share the PDFs. The report contains layout candidates only, but the user should confirm that before sharing any output.
+
+Run the privacy-safe synthetic regression checks with fictitious text:
+
+```powershell
+dotnet run --project tools/PdfLayoutDiagnostics -- --self-test-layout
+```
+
+The self-test creates temporary local PDFs and checks baseline, single-page footer classification, bounded translation/scale, ambiguous-header rejection, anchor evidence, cross-page continuation, and warning-mode fallback masks. It writes no fixtures or source text into the repository.
+
+Continuation pages have no financial totals, as confirmed by the user. A last line can receive a page-local slot when the confirmed footer band verifies the end of body content, including on a one-page order. Possible continuation rows on the following page remain separately reported and are not silently merged. If neither a totals boundary nor a footer-band boundary verifies the slot, the note position remains uncertain; the app shows a warning and uses fallback masks.
 
 Rerun the tool locally on the original documents using new output names, for example:
 
