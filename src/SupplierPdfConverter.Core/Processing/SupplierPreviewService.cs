@@ -127,7 +127,8 @@ public sealed class SupplierPreviewService
             left / pageWidthPoints,
             (pageHeightPoints - top) / pageHeightPoints,
             (right - left) / pageWidthPoints,
-            height / pageHeightPoints);
+            height / pageHeightPoints,
+            candidate.PrefilledNoteText);
     }
 
     private static void EnsureNoteFieldsDoNotOverlap(

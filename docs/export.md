@@ -1,0 +1,1 @@
+dotnet publish src/SupplierPdfConverter.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o artifacts/OrderPDFConverter-win-x64
