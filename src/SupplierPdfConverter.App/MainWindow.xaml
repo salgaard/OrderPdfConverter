@@ -1,0 +1,161 @@
+<Window x:Class="SupplierPdfConverter.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:SupplierPdfConverter.App.ViewModels"
+        mc:Ignorable="d"
+        Title="Leverandør-PDF" Height="800" Width="1120" MinHeight="600" MinWidth="800"
+        WindowStartupLocation="CenterScreen" Background="#F4F6F8"
+        AllowDrop="True" PreviewDragOver="Window_PreviewDragOver" Drop="Window_Drop">
+    <Window.Resources>
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="#174A7E" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="20,11" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="Foreground" Value="#174A7E" />
+            <Setter Property="BorderBrush" Value="#CBD5E1" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style x:Key="StatusText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#526579" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsWarning}" Value="True">
+                    <Setter Property="Foreground" Value="#76520B" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsError}" Value="True">
+                    <Setter Property="Foreground" Value="#A12622" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="28">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,24">
+            <TextBlock Text="Leverandør-PDF" FontSize="24" FontWeight="Bold" Foreground="#18324B" />
+            <TextBlock Text="Klargør ordre til leverandøren" Margin="0,4,0,0" FontSize="14" Foreground="#526579" />
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsEditorActive}" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Border Background="White" CornerRadius="8" Padding="18">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Tilbage" HorizontalAlignment="Left" Style="{StaticResource SecondaryButton}" Click="Back_Click" />
+                        <TextBlock Grid.Column="1" Text="Leverandørvisning" VerticalAlignment="Center" Margin="18,0" FontSize="16" FontWeight="SemiBold" />
+                        <Button Grid.Column="2" Content="Gem leverandør-PDF" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding IsExportSafe}" Click="Save_Click" />
+                    </Grid>
+                    <TextBlock DockPanel.Dock="Top" Text="{Binding StatusMessage}" Margin="0,0,0,12" TextWrapping="Wrap" Style="{StaticResource StatusText}" />
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding Editor.Pages}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:PagePreviewViewModel}">
+                                    <Border Background="White" BorderBrush="#D8DEE5" BorderThickness="1" Margin="0,0,0,18" HorizontalAlignment="Center">
+                                        <Viewbox Stretch="Uniform" MaxWidth="900" MaxHeight="1200">
+                                            <Grid Width="{Binding WidthPixels}" Height="{Binding HeightPixels}">
+                                                <Image Source="{Binding PageImage}" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
+                                                <ItemsControl ItemsSource="{Binding NoteFields}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate><Canvas /></ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemContainerStyle>
+                                                        <Style TargetType="ContentPresenter">
+                                                            <Setter Property="Canvas.Left" Value="{Binding LeftPixels}" />
+                                                            <Setter Property="Canvas.Top" Value="{Binding TopPixels}" />
+                                                        </Style>
+                                                    </ItemsControl.ItemContainerStyle>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="{x:Type vm:NoteFieldViewModel}">
+                                                            <Grid Width="{Binding WidthPixels}" Height="{Binding HeightPixels}">
+                                                                <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                                                                         AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                                                                         FontSize="{Binding FontSizePixels}" Padding="8" Background="#F7FFFFFF" />
+                                                                <TextBlock Text="Tilføj note..." FontSize="{Binding FontSizePixels}" Margin="8,6" Foreground="#778899" IsHitTestVisible="False">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding Text}" Value="">
+                                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Grid>
+                                        </Viewbox>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <Grid Grid.Row="1">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsEditorActive}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Border Background="White" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="12" Padding="48"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" Width="680"
+                    AllowDrop="True" PreviewDragOver="DropZone_PreviewDragOver" Drop="Window_Drop">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="Slip en PDF her" FontSize="25" FontWeight="SemiBold" Foreground="#18324B" HorizontalAlignment="Center" />
+                    <TextBlock Text="eller vælg en fil fra computeren" Margin="0,10,0,24" FontSize="15" Foreground="#526579" HorizontalAlignment="Center" />
+                    <Button Content="Vælg PDF" Style="{StaticResource PrimaryButton}" Click="Browse_Click" HorizontalAlignment="Center" />
+                    <TextBlock Text="{Binding StatusMessage}" Margin="0,16,0,0" TextWrapping="Wrap" Style="{StaticResource StatusText}" />
+                    <ProgressBar Height="4" Margin="0,12,0,0" IsIndeterminate="True">
+                        <ProgressBar.Style>
+                            <Style TargetType="ProgressBar">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ProgressBar.Style>
+                    </ProgressBar>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
