@@ -1,0 +1,11 @@
+# Build outputs
+**/bin/
+**/obj/
+.vs/
+.vscode/*.log
+.build-review/
+
+# Local order documents and generated PDFs
+samples/**/*.pdf
+samples/output/**
+test_results/layouts/*.json
