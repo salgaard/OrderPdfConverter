@@ -12,5 +12,5 @@ public sealed class NoteFieldViewModel(NoteFieldPlacement placement, double page
     public double HeightPixels { get; } = placement.Height * pageHeight;
     public double FontSizePixels { get; } = placement.Height * pageHeight * 0.24;
 
-    public string Text { get; set; } = string.Empty;
+    public string Text { get; set; } = placement.InitialText;
 }

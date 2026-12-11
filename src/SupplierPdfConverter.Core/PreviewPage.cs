@@ -56,7 +56,8 @@ public sealed record NoteFieldPlacement(
     double Left,
     double Top,
     double Width,
-    double Height)
+    double Height,
+    string InitialText = "")
 {
     public bool FitsWithinPage =>
         !string.IsNullOrWhiteSpace(OrderLineId) &&

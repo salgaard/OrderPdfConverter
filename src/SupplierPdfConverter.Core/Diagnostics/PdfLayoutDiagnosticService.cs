@@ -799,7 +799,10 @@ public sealed class PdfLayoutDiagnosticService
             dateBand,
             quantityBand,
             unitBand,
-            itemNumber.Bounds.Left);
+            itemNumber.Bounds.Left,
+            new HorizontalBand(
+                itemNumber.Bounds.Left,
+                (itemNumber.Bounds.Right + description.Bounds.Left) / 2));
     }
 
     private static WordInfo? FindWord(WordRow row, string normalizedLabel) =>
@@ -918,7 +921,8 @@ public sealed class PdfLayoutDiagnosticService
                 slotBounds,
                 trailingRows)
             {
-                AnchorEvidence = BuildAnchorEvidence(anchor.Row, template)
+                AnchorEvidence = BuildAnchorEvidence(anchor.Row, template),
+                PrefilledNoteText = FindPrefilledNoteText(groupedRows, rows, anchor.Row, lowerBoundary.Y, template)
             });
         }
 
@@ -952,6 +956,51 @@ public sealed class PdfLayoutDiagnosticService
         }
 
         return evidence;
+    }
+
+    private static string FindPrefilledNoteText(
+        IReadOnlyList<DiagnosticBounds> groupedRows,
+        IReadOnlyList<WordRow> rows,
+        WordRow anchorRow,
+        double? lowerBoundary,
+        TableColumnTemplate template)
+    {
+        // Prefer the numeric Varenummer entry on the row closest to the order-line anchor.
+        // The same cell may contain lower sub-lines with additional numeric information.
+        // Keep the source value out of the diagnostic report.
+        var lineRows = lowerBoundary is null
+            ? rows.Where(row => row.Baseline <= anchorRow.Baseline + 1 &&
+                                row.Baseline >= Profile.FooterTopBoundary(template.PageHeight))
+            : rows.Where(row => row.Baseline <= anchorRow.Baseline + 1 && row.Baseline > lowerBoundary.Value);
+        var itemNumberRows = lineRows
+            .Select(row => new
+            {
+                Row = row,
+                Values = row.Words
+                    .Where(word => template.ItemNumberBand.Contains(word.Bounds.CenterX))
+                    .Select(word => word.Normalized)
+                    .Where(value => Regex.IsMatch(value, @"^\d+$", RegexOptions.CultureInvariant))
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray()
+            })
+            .Where(item => item.Values.Length > 0)
+            .ToArray();
+
+        if (groupedRows.Count == 0 || itemNumberRows.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var closestDistance = itemNumberRows.Min(item => Math.Abs(item.Row.Baseline - anchorRow.Baseline));
+        var closestRows = itemNumberRows
+            .Where(item => Math.Abs(Math.Abs(item.Row.Baseline - anchorRow.Baseline) - closestDistance) < 0.01)
+            .ToArray();
+        if (closestRows.Length != 1 || closestRows[0].Values.Length != 1)
+        {
+            return string.Empty;
+        }
+
+        return NotePrefillRules.GetTextForItemNumber(closestRows[0].Values[0]);
     }
 
     private static DiagnosticBounds? GetTableRowBounds(WordRow row, double tableLeft, double tableRight)
@@ -1054,7 +1103,8 @@ public sealed class PdfLayoutDiagnosticService
         HorizontalBand DeliveryBand,
         HorizontalBand QuantityBand,
         HorizontalBand UnitBand,
-        double LineNumberRight)
+        double LineNumberRight,
+        HorizontalBand ItemNumberBand)
     {
         public double UnitCenter => (UnitBand.Left + UnitBand.Right) / 2;
 
@@ -1187,6 +1237,7 @@ public sealed record OrderLineCandidate(
     IReadOnlyList<DiagnosticBounds> UnassignedTrailingTableRows)
 {
     public IReadOnlyList<string> AnchorEvidence { get; init; } = [];
+    public string PrefilledNoteText { get; init; } = string.Empty;
 }
 public sealed record RepeatedBottomRowCandidate(DiagnosticBounds Bounds, int MatchingPageCount);
 public sealed record CrossPageContinuationReview(

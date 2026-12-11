@@ -1,4 +1,4 @@
-# Supplier PDF Converter
+# OrderPDFConverter
 
 Local Windows WPF application for preparing supplier copies of recurring purchase and return orders.
 
@@ -9,6 +9,14 @@ Requires the .NET 10 SDK and Windows desktop runtime.
 ```powershell
 dotnet run --project src/SupplierPdfConverter.App
 ```
+
+## Publish for Windows x64
+
+```powershell
+dotnet publish src/SupplierPdfConverter.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o artifacts/OrderPDFConverter-win-x64
+```
+
+The published folder contains `OrderPDFConverter.exe` and its runtime/native dependencies. Zip the folder to share it with another Windows x64 PC.
 
 Open or drop a selectable-text PDF. The app checks the shared page layout, renders pages locally at 450 DPI, masks the financial columns and totals, and shows editable note fields beside detected line groups. Save creates a new flattened PDF; the source is left untouched.
 

@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 11,
+  "pageCount": 2,
+  "pagesWithSelectableText": 0,
+  "pages": [
+    {
+      "pageNumber": 1,
+      "widthPoints": 595.44,
+      "heightPoints": 841.68,
+      "rotationDegrees": 0,
+      "mediaBox": {
+        "left": 0,
+        "bottom": 0,
+        "right": 595.44,
+        "top": 841.68,
+        "width": 595.44,
+        "height": 841.68,
+        "centerX": 297.72,
+        "centerY": 420.84
+      },
+      "cropBox": {
+        "left": 0,
+        "bottom": 0,
+        "right": 595.44,
+        "top": 841.68,
+        "width": 595.44,
+        "height": 841.68,
+        "centerX": 297.72,
+        "centerY": 420.84
+      },
+      "letterCount": 0,
+      "wordCount": 0,
+      "hasSelectableText": false,
+      "recognizedFixedLabels": [],
+      "tableHeaderSourcePage": null,
+      "financialColumnHeaderCandidates": [],
+      "financialColumnReference": null,
+      "orderLineCandidates": [],
+      "financialSummaryLabelCandidates": [],
+      "warnings": [
+        "No selectable text was found. OCR is not used.",
+        "The expected table header was not recognized on this page or an earlier compatible page.",
+        "Both financial column headers were not recognized together on one row."
+      ],
+      "repeatedBottomRowCandidates": [],
+      "leadingTableRowsBeforeFirstLine": [],
+      "unanchoredTextRows": [],
+      "structuralRows": [],
+      "ambiguousLineAnchorRows": [],
+      "relativeRecognizedLabels": [],
+      "unexplainedRows": [],
+      "pageClassifications": [
+        {
+          "classification": "no-selectable-text",
+          "supportedByCurrentEvidence": false,
+          "reason": "No selectable text was found."
+        }
+      ],
+      "isFooterOnlyPageCandidate": false
+    },
+    {
+      "pageNumber": 2,
+      "widthPoints": 595.44,
+      "heightPoints": 841.68,
+      "rotationDegrees": 0,
+      "mediaBox": {
+        "left": 0,
+        "bottom": 0,
+        "right": 595.44,
+        "top": 841.68,
+        "width": 595.44,
+        "height": 841.68,
+        "centerX": 297.72,
+        "centerY": 420.84
+      },
+      "cropBox": {
+        "left": 0,
+        "bottom": 0,
+        "right": 595.44,
+        "top": 841.68,
+        "width": 595.44,
+        "height": 841.68,
+        "centerX": 297.72,
+        "centerY": 420.84
+      },
+      "letterCount": 0,
+      "wordCount": 0,
+      "hasSelectableText": false,
+      "recognizedFixedLabels": [],
+      "tableHeaderSourcePage": null,
+      "financialColumnHeaderCandidates": [],
+      "financialColumnReference": null,
+      "orderLineCandidates": [],
+      "financialSummaryLabelCandidates": [],
+      "warnings": [
+        "No selectable text was found. OCR is not used.",
+        "The expected table header was not recognized on this page or an earlier compatible page.",
+        "Both financial column headers were not recognized together on one row.",
+        "No financial summary row was recognized on the final page."
+      ],
+      "repeatedBottomRowCandidates": [],
+      "leadingTableRowsBeforeFirstLine": [],
+      "unanchoredTextRows": [],
+      "structuralRows": [],
+      "ambiguousLineAnchorRows": [],
+      "relativeRecognizedLabels": [],
+      "unexplainedRows": [],
+      "pageClassifications": [
+        {
+          "classification": "no-selectable-text",
+          "supportedByCurrentEvidence": false,
+          "reason": "No selectable text was found."
+        }
+      ],
+      "isFooterOnlyPageCandidate": false
+    }
+  ],
+  "crossPageContinuationReviews": []
+}
