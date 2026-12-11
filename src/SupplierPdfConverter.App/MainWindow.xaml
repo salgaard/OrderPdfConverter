@@ -69,7 +69,7 @@
                         </Grid.ColumnDefinitions>
                         <Button Grid.Column="0" Content="Tilbage" HorizontalAlignment="Left" Style="{StaticResource SecondaryButton}" Click="Back_Click" />
                         <TextBlock Grid.Column="1" Text="Leverandørvisning" VerticalAlignment="Center" Margin="18,0" FontSize="16" FontWeight="SemiBold" />
-                        <Button Grid.Column="2" Content="Gem leverandør-PDF" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding IsExportSafe}" Click="Save_Click" />
+                        <Button Grid.Column="2" Content="Gem leverandør-PDF" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanSave}" Click="Save_Click" />
                     </Grid>
                     <TextBlock DockPanel.Dock="Top" Text="{Binding StatusMessage}" Margin="0,0,0,12" TextWrapping="Wrap" Style="{StaticResource StatusText}" />
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

@@ -38,7 +38,7 @@ Use one simple WPF window that changes state after a PDF is loaded:
 - **Document editing state:** show only the supplier-version preview, not a separate source/translation form. Display all pages in a scrollable document view, preserving page boundaries and page order.
 - Place editable note inputs directly over the rendered PDF, in the former price area, with one input per detected order line. The user should understand which note belongs to which item without consulting a separate list or side panel.
 - A note field can show a subtle placeholder in the app (for example, `Tilføj note...`). Placeholder text, outlines, focus indicators, and other editor-only UI must never appear in the exported PDF.
-- Notes should support ordinary text and line wrapping. Do not allow text to silently overlap another order line, footer, or page boundary. If a note does not fit its allocated area, show a clear warning and prevent a misleading export until it is resolved. Keep this simple; do not build a full word processor.
+- Notes should support ordinary text and line wrapping. Do not allow text to silently overlap another order line, footer, or page boundary. If a note does not fit its allocated area, show a clear warning, omit that note from the saved PDF, and still allow the user to save. Keep this simple; do not build a full word processor.
 - Empty note fields produce no text in the exported PDF.
 - Include a clear `Gem leverandør-PDF` action, a way to return to the import state, and a visible processing/error status. Avoid unnecessary controls.
 - Keyboard navigation between note fields should follow the order of the order lines.
@@ -72,12 +72,12 @@ The financial regions must be removed on every page where they occur, including 
 
 ### Fail-safe behaviour
 
-This application is used to remove financial information. A false success is worse than a failed conversion.
+This application is used to remove financial information. The user has chosen to allow saving even when analysis is uncertain, with a clear warning and conservative fallback masks.
 
-- If the application cannot reliably identify the expected document layout, price area, totals area, or order-line positions, it must stop and explain what could not be verified.
-- Never guess coordinates and export anyway.
-- Never silently skip an order line or a financial region.
-- If page dimensions, rotation, crop box, or layout differ unexpectedly, detect and handle the difference explicitly or stop safely.
+- If the application cannot reliably identify the expected document layout, price area, totals area, or order-line positions, it must explain what could not be verified and keep Save available.
+- For an uncertain layout on supported page geometry, mask the broad right-hand financial area starting at the table header and the lower financial-summary area. Preserve the document header above the table. Allow notes only when the line slots and cleared price area are still verified and the notes do not overlap the totals mask; otherwise omit notes. If the page geometry or financial-column position cannot be verified, mask the entire page. Keep the warning in the app UI; do not stamp it into the supplier PDF.
+- Never silently skip an order line or financial region. Keep uncertainty visible in the app so the user can inspect the resulting PDF and decide whether to use it.
+- If page dimensions, rotation, crop box, or layout differ unexpectedly, detect and report the difference; use the full-page fallback mask when geometry is unsupported.
 - Preserve the original PDF untouched.
 - Do not log extracted customer text, names, addresses, prices, or notes. Logs may contain technical status, page numbers, and counts only.
 - Process documents locally. Do not send PDF content to external services or AI APIs.
@@ -207,14 +207,14 @@ Work through these phases in order. Build and test after each meaningful phase. 
 - Generate a new image-based PDF from the processed pages only.
 - Strip source metadata and do not carry over any original PDF objects.
 - Re-open the generated PDF and validate page count, dimensions, and that no source text remains extractable.
-- Do not permit export if any financial area or page was not confidently processed.
+- If any financial area or page was not confidently processed, allow the user to save with fallback masks and a visible in-app warning; keep note fields enabled when their placement is independently verified, and omit note text only when placement is uncertain. Keep the exported supplier PDF free of warning banners.
 
 ### Phase 4 — Inline per-line notes
 
 - Overlay one editable note field in the cleared price area for each detected order line.
 - Keep each note tied to its line model, not just to a page coordinate.
 - Keep fields correctly aligned when pages are resized or displayed at a different zoom.
-- Support wrapping and show a clear overflow warning if the note does not fit.
+- Support wrapping; if a note overflows, omit it from the PDF, show a warning, and keep Save available.
 - Draw only actual note text into the exported page image. Do not export placeholders, borders, or other editor UI.
 - Verify that notes appear on the correct page and next to the correct order line.
 
@@ -241,7 +241,7 @@ The MVP is complete only when all of the following are true:
 7. Notes are correctly associated with their order lines and appear in the exported PDF; empty notes do not appear.
 8. The result is a normal `.pdf` file, even though its page contents are flattened images.
 9. The output contains no extractable original text, price text, hidden original PDF content, or original metadata.
-10. The app fails safely instead of exporting when it cannot verify the layout or redaction areas.
+10. The app warns when it cannot verify the layout or redaction areas, applies broad or full-page fallback masks, and still allows the user to save.
 11. The source PDF remains unchanged and processing happens locally.
 
 ## 11. Scope exclusions for the MVP
@@ -261,7 +261,7 @@ Do not implement these unless the user asks later:
 - Work in small, reviewable increments. Explain what you will do before a non-trivial implementation step, then execute it.
 - Prefer the simplest implementation that meets the requirements.
 - Do not replace working code or files without inspecting them first.
-- Do not guess document coordinates, omit uncertain content, or weaken redaction checks to make a demo pass.
+- Do not guess document coordinates or silently omit uncertain content to make a demo pass. The explicit user-approved fallback masks and note omission must remain accompanied by an in-app warning.
 - Never use real customer data in committed fixtures, screenshots, logs, or documentation. Keep local PDFs in ignored sample folders.
 - Do not send document content to external services.
 - Verify package licences and avoid adding unnecessary dependencies.

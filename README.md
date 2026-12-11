@@ -10,9 +10,9 @@ Requires the .NET 10 SDK and Windows desktop runtime.
 dotnet run --project src/SupplierPdfConverter.App
 ```
 
-Open or drop a selectable-text PDF. The app checks the shared page layout, renders pages locally at 450 DPI, masks the verified financial column and final-page totals, and shows editable note fields beside detected line groups. Save creates a new flattened PDF; the source is left untouched.
+Open or drop a selectable-text PDF. The app checks the shared page layout, renders pages locally at 450 DPI, masks the financial columns and totals, and shows editable note fields beside detected line groups. Save creates a new flattened PDF; the source is left untouched.
 
-When mask or note positions cannot be verified, the app still shows a conspicuous review-only preview and disables export. Verified output is reopened to check page count, dimensions, and absence of an extractable text layer.
+Save remains available when analysis is uncertain. The app shows a warning and applies broad financial-area masks on supported page geometry, starting at the table header so the document header stays visible. It extends the lower mask through detected totals labels and values. The whole page is masked when geometry or the price column cannot be verified. Notes stay enabled when their line slots remain verified and clear of the totals mask; otherwise they are omitted. Overflowing notes are skipped with a warning. Warnings stay in the app and do not appear in the supplier PDF. Fallback masks may hide unrelated content, so inspect the saved pages before using them. Every output is reopened to check page count, dimensions, and absence of an extractable text layer.
 
 ## Local diagnostic
 
@@ -22,7 +22,7 @@ To inspect layout structure without sharing the source PDF, run:
 dotnet run --project tools/PdfLayoutDiagnostics -- "C:\path\to\source.pdf" "C:\path\to\layout-report.json"
 ```
 
-The report contains geometry and whitelisted labels only. It does not contain customer text, addresses, prices, email values, or notes.
+The schema 11 report contains geometry, counts, candidate roles, page classifications, footer-band candidates, and whitelisted labels only. It does not contain customer text, addresses, prices, email values, or notes. Review it locally against the rendered pages before sharing.
 
 ## PDF stack
 

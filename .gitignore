@@ -9,3 +9,4 @@
 samples/**/*.pdf
 samples/output/**
 test_results/layouts/*.json
+/artifacts/*
