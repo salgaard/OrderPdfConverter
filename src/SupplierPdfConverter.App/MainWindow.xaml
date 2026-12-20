@@ -78,7 +78,7 @@
                                 <DataTemplate DataType="{x:Type vm:PagePreviewViewModel}">
                                     <Border Background="White" BorderBrush="#D8DEE5" BorderThickness="1" Margin="0,0,0,18" HorizontalAlignment="Center">
                                         <Viewbox Stretch="Uniform" MaxWidth="900" MaxHeight="1200">
-                                            <Grid Width="{Binding WidthPixels}" Height="{Binding HeightPixels}">
+                                            <Grid Width="{Binding DisplayWidth}" Height="{Binding DisplayHeight}">
                                                 <Image Source="{Binding PageImage}" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" />
                                                 <ItemsControl ItemsSource="{Binding NoteFields}">
                                                     <ItemsControl.ItemsPanel>
@@ -86,24 +86,48 @@
                                                     </ItemsControl.ItemsPanel>
                                                     <ItemsControl.ItemContainerStyle>
                                                         <Style TargetType="ContentPresenter">
-                                                            <Setter Property="Canvas.Left" Value="{Binding LeftPixels}" />
-                                                            <Setter Property="Canvas.Top" Value="{Binding TopPixels}" />
+                                                            <Setter Property="Canvas.Left" Value="{Binding Left}" />
+                                                            <Setter Property="Canvas.Top" Value="{Binding Top}" />
                                                         </Style>
                                                     </ItemsControl.ItemContainerStyle>
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate DataType="{x:Type vm:NoteFieldViewModel}">
-                                                            <Grid Width="{Binding WidthPixels}" Height="{Binding HeightPixels}">
+                                                            <Grid Width="{Binding Width}" Height="{Binding Height}">
                                                                 <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
                                                                          AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
-                                                                         FontSize="{Binding FontSizePixels}" Padding="8" Background="#F7FFFFFF" />
-                                                                <TextBlock Text="Tilføj note..." FontSize="{Binding FontSizePixels}" Margin="8,6" Foreground="#778899" IsHitTestVisible="False">
+                                                                         FontSize="{Binding FontSize}" Padding="8" Background="#F7FFFFFF"
+                                                                         CaretBrush="#174EA6"
+                                                                         SelectionBrush="#7AA7E8"
+                                                                         ToolTip="Klik her for at skrive en note">
+                                                                    <TextBox.Style>
+                                                                        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                                                                            <Setter Property="BorderBrush" Value="#718096" />
+                                                                            <Setter Property="BorderThickness" Value="1" />
+                                                                            <Style.Triggers>
+                                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                                    <Setter Property="Cursor" Value="IBeam" />
+                                                                                </Trigger>
+                                                                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                                                                    <Setter Property="BorderBrush" Value="#1769AA" />
+                                                                                    <Setter Property="BorderThickness" Value="2" />
+                                                                                    <Setter Property="Background" Value="White" />
+                                                                                </Trigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBox.Style>
+                                                                </TextBox>
+                                                                <TextBlock Text="Tilføj note..." FontSize="{Binding FontSize}" Margin="8,6" Foreground="#778899" IsHitTestVisible="False">
                                                                     <TextBlock.Style>
                                                                         <Style TargetType="TextBlock">
                                                                             <Setter Property="Visibility" Value="Collapsed" />
                                                                             <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding Text}" Value="">
+                                                                                <MultiDataTrigger>
+                                                                                    <MultiDataTrigger.Conditions>
+                                                                                        <Condition Binding="{Binding Text}" Value="" />
+                                                                                        <Condition Binding="{Binding RelativeSource={RelativeSource AncestorType=Grid}, Path=IsKeyboardFocusWithin}" Value="False" />
+                                                                                    </MultiDataTrigger.Conditions>
                                                                                     <Setter Property="Visibility" Value="Visible" />
-                                                                                </DataTrigger>
+                                                                                </MultiDataTrigger>
                                                                             </Style.Triggers>
                                                                         </Style>
                                                                     </TextBlock.Style>

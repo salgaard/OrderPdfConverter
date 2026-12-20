@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows.Media.Imaging;
 using SupplierPdfConverter.Core;
+using SupplierPdfConverter.Core.Processing;
 
 namespace SupplierPdfConverter.App.ViewModels;
 
@@ -23,16 +24,17 @@ public sealed class PagePreviewViewModel
         }
 
         PageImage = image;
-        WidthPixels = image.PixelWidth;
-        HeightPixels = image.PixelHeight;
+        var displayScale = 96d / LocalPdfRasterPipeline.DefaultDpi;
+        DisplayWidth = image.PixelWidth * displayScale;
+        DisplayHeight = image.PixelHeight * displayScale;
         NoteFields = page.NoteFields
-            .Select(field => new NoteFieldViewModel(field, WidthPixels, HeightPixels))
+            .Select(field => new NoteFieldViewModel(field, DisplayWidth, DisplayHeight))
             .ToArray();
     }
 
     public int PageNumber { get; }
-    public double WidthPixels { get; }
-    public double HeightPixels { get; }
+    public double DisplayWidth { get; }
+    public double DisplayHeight { get; }
     public BitmapSource PageImage { get; }
     public IReadOnlyList<NoteFieldViewModel> NoteFields { get; }
 }

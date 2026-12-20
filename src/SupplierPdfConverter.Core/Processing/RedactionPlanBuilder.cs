@@ -44,6 +44,27 @@ public sealed class RedactionPlanBuilder
 
             if (page.OrderLineCandidates.Count == 0)
             {
+                var totalsOnlyLabels = page.FinancialSummaryLabelCandidates;
+                var totalsOnlyNames = totalsOnlyLabels
+                    .Select(label => label.Label)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (Profile.RequiredFinancialSummaryLabels.IsSubsetOf(totalsOnlyNames))
+                {
+                    var totalsBottom = totalsOnlyLabels.Min(label => label.Bounds.Bottom) -
+                                       Profile.TotalsMaskDepthBelowLabels(page.HeightPoints);
+                    var totalsTop = totalsOnlyLabels.Max(label => label.Bounds.Top) +
+                                    Profile.FinancialMaskPaddingPoints;
+                    if (totalsBottom <= 0 || totalsTop >= page.HeightPoints)
+                    {
+                        throw new InvalidDataException($"Financial summary bounds exceed the verified page area on page {page.PageNumber}.");
+                    }
+
+                    var totalsOnlyMask = new DiagnosticBounds(0, totalsBottom, page.WidthPoints, totalsTop);
+                    ValidateUnexplainedRows(page, [totalsOnlyMask], page.HeightPoints, []);
+                    plans.Add(new PageRedactionPlan(page.PageNumber, [totalsOnlyMask]));
+                    continue;
+                }
+
                 if (page.PageNumber != report.PageCount || !page.IsFooterOnlyPageCandidate ||
                     !HasEarlierVerifiedOrderAndTotals(report, page.PageNumber))
                 {

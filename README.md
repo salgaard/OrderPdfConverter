@@ -10,13 +10,20 @@ Requires the .NET 10 SDK and Windows desktop runtime.
 dotnet run --project src/SupplierPdfConverter.App
 ```
 
+Run the command from the repository folder in PowerShell. It builds and opens the WPF app; use `Ctrl+C` in the terminal to stop it.
+
 ## Publish for Windows x64
 
+After changing the app and wanting to refresh the distributable under `artifacts`, run these commands from the repository folder. They replace the publish folder and create a fresh ZIP for sharing:
+
 ```powershell
+Remove-Item -Recurse -Force artifacts/OrderPDFConverter-win-x64 -ErrorAction SilentlyContinue
+Remove-Item -Force artifacts/OrderPDFConverter-win-x64.zip -ErrorAction SilentlyContinue
 dotnet publish src/SupplierPdfConverter.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o artifacts/OrderPDFConverter-win-x64
+Compress-Archive -Path artifacts/OrderPDFConverter-win-x64/* -DestinationPath artifacts/OrderPDFConverter-win-x64.zip
 ```
 
-The published folder contains `OrderPDFConverter.exe` and its runtime/native dependencies. Zip the folder to share it with another Windows x64 PC.
+The published folder contains `OrderPDFConverter.exe` and its runtime/native dependencies. Share the ZIP with another Windows x64 PC. The `artifacts` directory is ignored by Git.
 
 Open or drop a selectable-text PDF. The app checks the shared page layout, renders pages locally at 450 DPI, masks the financial columns and totals, and shows editable note fields beside detected line groups. Save creates a new flattened PDF; the source is left untouched.
 
