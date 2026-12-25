@@ -5,8 +5,7 @@
 .vscode/*.log
 .build-review/
 
-# Local order documents and generated PDFs
-samples/**/*.pdf
-samples/output/**
-test_results/layouts/*.json
-/artifacts/*
+# Local order documents, test pictures and the built program
+/samples/
+/test_results/
+/artifacts/
